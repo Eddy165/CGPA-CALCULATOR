@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  backend:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GOOGLE_SERVICE_ACCOUNT_PATH=./secrets/service_account.json
+      - GOOGLE_STUDENT_EMAIL=${GOOGLE_STUDENT_EMAIL}
+    volumes:
+      - ./backend/reports:/usr/src/app/reports
+      - ./backend/store:/usr/src/app/store
+      - ./backend/secrets:/usr/src/app/secrets
+
+  frontend:
+    build: 
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:3001
+    depends_on:
+      - backend
