@@ -1,285 +1,380 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, PieChart, Pie, Cell } from 'recharts';
-import { Download } from 'lucide-react';
-import { calculateProjectedCGPA } from '../../utils/calculateGPA';
-import { CURRICULUM, GRADE_POINTS } from '../../data/curriculum';
+import {
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
+  RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
+  PieChart, Pie, Cell, BarChart, Bar, LabelList, ResponsiveContainer, Legend
+} from 'recharts';
+import { Download, ExternalLink } from 'lucide-react';
+import { runFullCalculation, requiredAvgGPA } from '../../utils/calculateGPA';
+import { GRADE_COLORS, CURRICULUM, GRADE_POINT_MAP, TOTAL_PROGRAMME_CREDITS } from '../../data/curriculum';
 
-const COLORS = ['#00e5ff', '#00e676', '#ffb300', '#ff3d00', '#9aa0a6', '#f0f2f5', '#181b21'];
+const API = 'http://localhost:3001';
+const GRADE_OPTIONS = ['O','A+','A','B+','B','C'];
 
-function Dashboard({ data, studentInfo }) {
-  const { semesters, cgpa, categoryAnalysis, gradeDistribution, insights, arrears } = data;
-  
-  const [whatIfGrades, setWhatIfGrades] = useState({});
+const item = { hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0 } };
+const container = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.07 } } };
 
-  // Chart data preps
-  const timelineData = semesters.map(sem => ({
-    name: sem.semester,
-    gpa: sem.gpa
-  }));
+// ── Tooltip ──────────────────────────────────────────────────────────────────
+const ChartTip = ({ active, payload, label }) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 8, padding: '10px 14px', fontSize: 12, fontFamily: 'var(--font-data)' }}>
+      <div style={{ color: 'var(--text-dim)', marginBottom: 4 }}>{label}</div>
+      {payload.map(p => <div key={p.dataKey} style={{ color: p.color }}>{p.name}: <strong>{p.value}</strong></div>)}
+    </div>
+  );
+};
 
-  const radarData = Object.keys(categoryAnalysis).map(cat => ({
-    subject: cat,
-    A: categoryAnalysis[cat].avgGradePoints,
-    fullMark: 10
-  }));
+// ── ExportPanel ──────────────────────────────────────────────────────────────
+function ExportPanel({ rollNumber, studentName, dashboardData }) {
+  const [pdfLoading, setPdfLoading]     = useState(false);
+  const [excelLoading, setExcelLoading] = useState(false);
+  const [sheetsLoading, setSheetsLoading] = useState(false);
+  const [sheetsResult, setSheetsResult]   = useState(null);
+  const [sheetsError, setSheetsError]     = useState(null);
+  const [sheetsStatus, setSheetsStatus]   = useState({ configured: false, hasExistingSheet: false });
 
-  const pieData = Object.keys(gradeDistribution)
-    .filter(g => gradeDistribution[g] > 0)
-    .map((g, index) => ({
-      name: g,
-      value: gradeDistribution[g]
-    }));
+  React.useEffect(() => {
+    fetch(`${API}/api/sync-sheets/status?rollNumber=${rollNumber}`)
+      .then(r => r.json()).then(setSheetsStatus).catch(() => {});
+  }, [rollNumber]);
 
-  const handleDownloadReport = async () => {
+  const handlePDF = async () => {
+    setPdfLoading(true);
     try {
-      // 1. Prepare data
-      await fetch('http://localhost:3001/api/generate-pdf/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentInfo, semesters, cgpa, categoryAnalysis, gradeDistribution })
-      });
-      // 2. Download
-      window.open(`http://localhost:3001/api/generate-pdf?rollNo=${studentInfo.rollNo}`, '_blank');
-    } catch (err) {
-      console.error(err);
-      alert('Failed to generate report.');
-    }
+      await fetch(`${API}/api/generate-pdf/prepare`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ studentInfo: { name: studentName, rollNo: rollNumber }, ...dashboardData }) });
+      window.open(`${API}/api/generate-pdf?rollNo=${rollNumber}`, '_blank');
+    } catch (e) { console.error(e); } finally { setPdfLoading(false); }
   };
 
-  const handleWhatIfChange = (courseCode, newGrade) => {
-    setWhatIfGrades(prev => ({
-      ...prev,
-      [courseCode]: newGrade
-    }));
-  };
-
-  const handleDownloadExcel = async () => {
+  const handleExcel = async () => {
+    setExcelLoading(true);
     try {
-      // 1. Prepare data
-      await fetch('http://localhost:3001/api/export-excel/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentInfo, semesters, cgpa, categoryAnalysis, gradeDistribution })
-      });
-      // 2. Download
-      window.open(`http://localhost:3001/api/export-excel/download?rollNo=${studentInfo.rollNo}`, '_blank');
-    } catch (err) {
-      console.error(err);
-      alert('Failed to generate Excel file.');
-    }
+      await fetch(`${API}/api/export-excel/prepare`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ studentInfo: { name: studentName, rollNo: rollNumber }, ...dashboardData }) });
+      window.open(`${API}/api/export-excel/download?rollNo=${rollNumber}`, '_blank');
+    } catch (e) { console.error(e); } finally { setExcelLoading(false); }
   };
 
-  const projectedCGPA = calculateProjectedCGPA(semesters, whatIfGrades);
-
-  // Stagger animation
-  const container = {
-    hidden: { opacity: 0 },
-    show: {
-      opacity: 1,
-      transition: { staggerChildren: 0.1 }
-    }
-  };
-
-  const item = {
-    hidden: { opacity: 0, y: 20 },
-    show: { opacity: 1, y: 0 }
+  const handleSheets = async () => {
+    setSheetsLoading(true); setSheetsError(null);
+    try {
+      const res  = await fetch(`${API}/api/sync-sheets`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rollNumber, studentName, ...dashboardData }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
+      setSheetsResult(data);
+    } catch (e) { setSheetsError(e.message); } finally { setSheetsLoading(false); }
   };
 
   return (
+    <div className="export-panel">
+      <div className="section-label" style={{ marginBottom: 'var(--s2)' }}>Export</div>
+      <button className="export-btn primary" onClick={handlePDF} disabled={pdfLoading}>
+        <Download size={14} /> {pdfLoading ? 'Generating...' : 'Download PDF Report'}
+      </button>
+      <button className="export-btn" onClick={handleExcel} disabled={excelLoading}>
+        <Download size={14} /> {excelLoading ? 'Building...' : 'Download Excel (.xlsx)'}
+      </button>
+      <button className={`export-btn ${!sheetsStatus.configured ? 'disabled-soft' : ''}`}
+        onClick={handleSheets} disabled={sheetsLoading || !sheetsStatus.configured}
+        title={!sheetsStatus.configured ? 'Set GOOGLE_SERVICE_ACCOUNT_PATH to enable' : ''}>
+        <ExternalLink size={14} />
+        {sheetsLoading ? 'Syncing...' : sheetsStatus.hasExistingSheet ? 'Update Google Sheet' : 'Create Google Sheet'}
+      </button>
+      {!sheetsStatus.configured && (
+        <p className="export-note">Google Sheets: free feature. <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">Setup →</a></p>
+      )}
+      {sheetsResult && <a className="sheet-link" href={sheetsResult.sheetUrl} target="_blank" rel="noreferrer">Open in Google Sheets ↗</a>}
+      {sheetsError && <p className="export-error">{sheetsError}</p>}
+    </div>
+  );
+}
+
+// ── Main Dashboard ───────────────────────────────────────────────────────────
+function Dashboard({ data, studentInfo, parseStatus = [], usedMock = false }) {
+  const { semesters, cgpa, categoryAnalysis, gradeDistribution, insights, arrears,
+          semesterResults, cgpaResult, analytics, allParsedResults } = data;
+
+  const sems     = semesterResults || semesters || [];
+  const cgpaVal  = cgpaResult?.cgpa ?? cgpa;
+  const catPerf  = analytics?.categoryPerformance || {};
+  const gradeDist = analytics?.gradeDistribution || gradeDistribution || {};
+  const insArr   = Array.isArray(insights) ? insights : [];
+
+  const [overrides, setOverrides]   = useState({});
+  const [targetCGPA, setTargetCGPA] = useState('');
+
+  const flatResults = useMemo(() => allParsedResults || sems.flatMap(s =>
+    (s.courseRows || s.courses || []).map(c => ({ courseCode: c.code || c.courseCode, grade: c.grade, examType: c.examType || 'REGULAR' }))
+  ), [allParsedResults, sems]);
+
+  const projected = useMemo(() => runFullCalculation(flatResults, overrides), [flatResults, overrides]);
+
+  const neededGPA = useMemo(() => {
+    const t = parseFloat(targetCGPA);
+    if (!t || t < 0 || t > 10) return null;
+    const rem = (cgpaResult?.totalCredits != null) ? TOTAL_PROGRAMME_CREDITS - cgpaResult.totalCredits : null;
+    if (!rem || rem <= 0) return null;
+    return requiredAvgGPA(projected.totalWeighted, projected.totalCredits, rem, t);
+  }, [targetCGPA, projected, cgpaResult]);
+
+  // Chart data
+  const timelineData = sems.filter(s => s.gpa != null).map(s => ({ name: s.label || s.semester, gpa: s.gpa }));
+
+  const radarData = Object.entries(catPerf)
+    .filter(([, d]) => d.avgGradePoint != null)
+    .map(([cat, d]) => ({ category: cat, avgGP: d.avgGradePoint, fullName: d.fullName || cat }));
+
+  const donutData = Object.entries(gradeDist)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => (GRADE_POINT_MAP.get(b[0]) ?? 0) - (GRADE_POINT_MAP.get(a[0]) ?? 0))
+    .map(([grade, count]) => {
+      const total = Object.values(gradeDist).reduce((a, b) => a + b, 0);
+      return { grade, count, percentage: total > 0 ? `${((count / total) * 100).toFixed(1)}%` : '0%' };
+    });
+
+  const typeData = Object.entries(analytics?.typePerformance || {})
+    .filter(([, d]) => d.avgGradePoint != null)
+    .map(([type, d]) => ({ type: type.replace('_', ' '), avgGP: d.avgGradePoint, count: d.courseCount }));
+
+  const projColor = projected.cgpa >= 9 ? 'var(--green)' : projected.cgpa >= 8 ? 'var(--accent)' : projected.cgpa >= 7 ? 'var(--amber)' : 'var(--red)';
+
+  return (
     <motion.div variants={container} initial="hidden" animate="show">
-      {/* HEADER */}
+      {/* Mock banner */}
+      {usedMock && <div className="mock-banner">⚡ Demo mode — showing sample data (Ollama offline). Upload real screenshots when Ollama is running.</div>}
+
+      {/* Parse status */}
+      {parseStatus.length > 0 && (
+        <div className="parse-status-list" style={{ marginBottom: 'var(--s6)' }}>
+          {parseStatus.map((p, i) => (
+            <div key={i} className={`parse-status-item ${p.error ? 'failed' : 'success'}`}>
+              <span className="filename">{p.filename}</span>
+              <span className="count">{p.error ? `⚠ ${p.error}` : `✓ ${p.count} course(s)`}</span>
+              {p.model && <span className="model-badge">via {p.model}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Header */}
       <motion.div variants={item} className="dashboard-header card">
         <div className="student-info">
-          <h1>{studentInfo.name}</h1>
+          <h1>{studentInfo.name || 'Student'}</h1>
           <div className="student-meta">
-            <span className="badge">{studentInfo.rollNo}</span>
+            <span className="badge">{studentInfo.rollNo || '—'}</span>
             <span className="badge">{studentInfo.department}</span>
             <span className="badge">{studentInfo.regulation}</span>
-            <span className="badge" style={{ background: 'rgba(0,229,255,0.2)', color: 'var(--accent)' }}>
-              Latest: {semesters[semesters.length - 1]?.semester}
-            </span>
+            {sems.length > 0 && <span className="badge" style={{ background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
+              Latest: {sems[sems.length - 1]?.label || sems[sems.length - 1]?.semester}
+            </span>}
           </div>
         </div>
-        
-        <div className="flex items-center gap-4">
-          <button className="btn btn-secondary" onClick={handleDownloadExcel}>
-            <Download size={18} /> Export Excel
-          </button>
-          <button className="btn btn-secondary" onClick={handleDownloadReport}>
-            <Download size={18} /> Download PDF
-          </button>
-          <div className="cgpa-display">
-            <div>
-              <div className="cgpa-label">Overall CGPA</div>
-              <div className="cgpa-value number-font">{cgpa}</div>
-            </div>
-          </div>
+        <div className="cgpa-display">
+          <div className="cgpa-label">Overall CGPA</div>
+          <div className="cgpa-value">{cgpaVal ?? '—'}</div>
         </div>
       </motion.div>
 
       <div className="dashboard-grid">
         {/* LEFT COLUMN */}
         <div>
-          {/* TIMELINE CHART */}
+          {/* GPA Timeline */}
           <motion.div variants={item} className="card mb-2">
-            <h3 className="mb-2">Performance Timeline</h3>
-            <div style={{ height: 250 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={timelineData}>
-                  <XAxis dataKey="name" stroke="var(--text-muted)" />
-                  <YAxis domain={[0, 10]} stroke="var(--text-muted)" />
-                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border)' }} />
-                  <ReferenceLine y={cgpa} label="CGPA Avg" stroke="var(--accent)" strokeDasharray="3 3" />
-                  <Line type="monotone" dataKey="gpa" stroke="var(--accent)" strokeWidth={3} dot={{ r: 5, fill: 'var(--accent)' }} activeDot={{ r: 8 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            <div className="section-header"><span className="section-title">Performance Timeline</span></div>
+            <ResponsiveContainer width="100%" height={200}>
+              <AreaChart data={timelineData} margin={{ top: 20, right: 16, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="gpaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.25} />
+                    <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--bg-border)" vertical={false} />
+                <XAxis dataKey="name" tick={{ fill: 'var(--text-dim)', fontSize: 11, fontFamily: 'var(--font-data)' }} axisLine={{ stroke: 'var(--bg-border)' }} tickLine={false} />
+                <YAxis domain={[0, 10]} ticks={[0, 5, 6, 7, 8, 9, 10]} tick={{ fill: 'var(--text-dim)', fontSize: 10, fontFamily: 'var(--font-data)' }} axisLine={false} tickLine={false} width={28} />
+                <Tooltip content={<ChartTip />} />
+                {cgpaVal && <ReferenceLine y={cgpaVal} stroke="var(--accent-line)" strokeDasharray="5 3" label={{ value: `CGPA ${cgpaVal}`, position: 'insideTopRight', fill: 'var(--accent)', fontSize: 10, fontFamily: 'var(--font-data)' }} />}
+                <ReferenceLine y={5} stroke="var(--red)" strokeDasharray="2 4" strokeOpacity={0.35} />
+                <Area type="monotone" dataKey="gpa" name="GPA" stroke="var(--accent)" strokeWidth={2} fill="url(#gpaGrad)"
+                  dot={{ r: 4, fill: 'var(--accent)', stroke: 'var(--bg-surface)', strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: 'var(--accent)' }} />
+              </AreaChart>
+            </ResponsiveContainer>
           </motion.div>
 
-          {/* SEMESTER CARDS */}
+          {/* Semester Cards */}
           <div className="semester-cards">
-            {semesters.map((sem, i) => (
-              <motion.div variants={item} key={i} className="card">
-                <div className="flex justify-between items-center mb-2">
-                  <div>
-                    <h3>{sem.semester}</h3>
-                    <p className="text-muted text-sm">{sem.totalCredits} Credits Earned</p>
+            {sems.map((sem, i) => {
+              const courses = sem.courseRows || sem.courses || [];
+              const creditSum = sem.creditSum || sem.totalCredits || 0;
+              const wSum = (sem.weightedSum || sem.weightedPoints || 0);
+              return (
+                <motion.div variants={item} key={sem.semKey || i} className="card">
+                  <div className="flex justify-between items-center mb-2">
+                    <div>
+                      <h3>{sem.label || sem.semester}</h3>
+                      <p className="text-muted text-sm">{creditSum} credits · {sem.examPattern || ''}</p>
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-data)', fontSize: '2rem', fontWeight: 500, color: sem.gpa >= 8.5 ? 'var(--green)' : sem.gpa >= 7 ? 'var(--accent)' : 'var(--amber)' }}>
+                      {sem.gpa ?? '—'}
+                    </div>
                   </div>
-                  <div className="text-accent number-font" style={{ fontSize: '2rem', fontWeight: 'bold' }}>
-                    {sem.gpa}
+                  <div className="progress-container mb-2"><div className="progress-bar" style={{ width: `${((sem.gpa || 0) / 10) * 100}%` }} /></div>
+
+                  {sem.warnings?.length > 0 && <div className="incomplete-warning">⚠ {sem.parsedCount}/{sem.totalExpected} courses parsed</div>}
+
+                  <div style={{ overflowX: 'auto', marginTop: 'var(--s3)' }}>
+                    <table className="course-table">
+                      <thead><tr>
+                        <th>Code</th><th>Course</th><th>Type</th><th style={{textAlign:'right'}}>Cr</th>
+                        <th style={{textAlign:'center'}}>Grade</th><th style={{textAlign:'right'}}>GP</th><th style={{textAlign:'right'}}>GP×Cr</th>
+                      </tr></thead>
+                      <tbody>
+                        {courses.map((c, j) => {
+                          const isArrear = c.status === 'ARREAR' || ['U','F','RA'].includes(c.grade);
+                          const isReval  = c.examType === 'REVALUATION';
+                          const isNC     = c.isNonCredit;
+                          const gColor   = GRADE_COLORS[c.grade] || 'var(--text-p)';
+                          return (
+                            <tr key={j} className={`${isArrear ? 'arrear' : ''} ${isNC ? 'non-credit' : ''}`}>
+                              <td className="cell-num" style={{fontFamily:'var(--font-data)',fontSize:'11px'}}>{c.code || c.courseCode}</td>
+                              <td>{c.name || c.courseName}{isReval && <span className="rev-badge">REV</span>}</td>
+                              <td style={{color:'var(--text-dim)',fontSize:'10px'}}>{c.type || ''}</td>
+                              <td className="cell-num">{c.credits}</td>
+                              <td className="cell-grade" style={{color: gColor}}>{c.grade || (isNC ? '—' : '?')}</td>
+                              <td className="cell-num">{isNC ? '—' : (c.gradePoint ?? c.point ?? '')}</td>
+                              <td className="cell-num">{isNC ? '—' : (c.contribution?.toFixed(1) ?? c.weighted?.toFixed?.(1) ?? '')}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
-                </div>
-
-                <div className="progress-container mb-2">
-                  <div className="progress-bar" style={{ width: `${(sem.gpa / 10) * 100}%` }} />
-                </div>
-
-                <div style={{ overflowX: 'auto' }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Code</th>
-                        <th>Course</th>
-                        <th>Cr</th>
-                        <th>Grade</th>
-                        <th>Pts</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sem.courses.map((c, j) => {
-                        let rowClass = "";
-                        if (c.grade === "O") rowClass = "grade-O";
-                        else if (["U", "F", "RA"].includes(c.grade)) rowClass = "grade-F";
-                        else if (c.examType === "REVALUATION") rowClass = "grade-reval";
-
-                        return (
-                          <tr key={j} className={rowClass}>
-                            <td className="number-font">{c.code || c.courseCode}</td>
-                            <td>{c.name || c.courseName} {c.examType === "REVALUATION" && <span title="Revaluation">🔄</span>}</td>
-                            <td>{c.credits}</td>
-                            <td>{c.grade}</td>
-                            <td>{c.point}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </motion.div>
-            ))}
+                  {sem.gpa != null && (
+                    <div className="gpa-formula">
+                      Σ(GP×Cr) {wSum.toFixed(2)} ÷ Σ(Cr) {creditSum} =<span className="result">GPA {sem.gpa}</span>
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })}
           </div>
         </div>
 
         {/* RIGHT COLUMN */}
         <div className="charts-container">
-          {/* INSIGHTS */}
+          {/* Export */}
           <motion.div variants={item} className="card">
-            <h3 className="mb-2">AI Insights</h3>
-            <ul style={{ paddingLeft: '1.2rem', color: 'var(--text-muted)' }}>
-              {insights.map((insight, i) => (
-                <li key={i} className="mb-1">{insight}</li>
-              ))}
-            </ul>
+            <ExportPanel rollNumber={studentInfo.rollNo} studentName={studentInfo.name} dashboardData={data} />
           </motion.div>
 
-          {/* WHAT-IF SIMULATOR */}
-          <motion.div variants={item} className="card" style={{ border: '1px solid var(--accent)' }}>
-            <h3 className="text-accent mb-2">What-If Simulator</h3>
-            <p className="text-muted mb-2" style={{ fontSize: '0.85rem' }}>See how improving specific grades affects your CGPA.</p>
-            
-            <div className="flex justify-between items-center mb-2">
-              <span>Projected CGPA:</span>
-              <span className="text-accent number-font" style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{projectedCGPA}</span>
-            </div>
-
-            <div style={{ maxHeight: '250px', overflowY: 'auto', paddingRight: '5px' }}>
-              {semesters.map((sem, idx) => (
-                <div key={idx} className="mb-2">
-                  <div className="text-muted" style={{ fontSize: '0.8rem', marginBottom: '4px' }}>{sem.semester}</div>
-                  {sem.courses.map((c, j) => (
-                    <div key={j} className="flex justify-between items-center mb-1" style={{ fontSize: '0.9rem' }}>
-                      <span title={c.name} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '60%' }}>
-                        {c.code}
-                      </span>
-                      <select 
-                        className="form-control" 
-                        style={{ padding: '0.2rem 1.5rem 0.2rem 0.5rem', backgroundPosition: 'right 0.5rem top 50%' }}
-                        value={whatIfGrades[c.code] || c.grade}
-                        onChange={(e) => handleWhatIfChange(c.code, e.target.value)}
-                      >
-                        {Object.keys(GRADE_POINTS).map(g => (
-                          <option key={g} value={g}>{g}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
+          {/* Insights */}
+          <motion.div variants={item} className="card">
+            <div className="section-header"><span className="section-title">Insights</span><span className="section-label">{insArr.length} findings</span></div>
+            {insArr.length === 0 ? <p className="text-dim text-sm">No insights available yet.</p> : insArr.map((ins, i) => (
+              <div key={i} className="insight-row">
+                <div className={`insight-severity-bar ${ins.severity}`} />
+                <div>
+                  {ins.title && <div className="insight-title">{ins.title}</div>}
+                  <div className="insight-message">{ins.message || ins}</div>
                 </div>
-              ))}
+              </div>
+            ))}
+          </motion.div>
+
+          {/* What-If Simulator */}
+          <motion.div variants={item} className="card" style={{ border: '1px solid var(--accent-line)' }}>
+            <div className="section-header"><span className="section-title" style={{color:'var(--accent)'}}>What-If Simulator</span></div>
+            <div className="whatif-cgpa-display">
+              <span style={{color:'var(--text-p)',fontSize:13}}>Projected CGPA</span>
+              <span className="whatif-cgpa-value" style={{color: projColor}}>{projected.cgpa ?? '—'}</span>
+            </div>
+            <div style={{ maxHeight: 260, overflowY: 'auto', paddingRight: 4 }}>
+              {sems.map((sem, idx) => {
+                const courses = (sem.courseRows || sem.courses || []).filter(c => !c.isNonCredit && c.credits > 0);
+                if (!courses.length) return null;
+                return (
+                  <div key={idx} style={{ marginBottom: 'var(--s3)' }}>
+                    <div style={{ fontSize: 10, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 6 }}>{sem.label || sem.semester}</div>
+                    {courses.map((c, j) => {
+                      const code = c.code || c.courseCode;
+                      return (
+                        <div key={j} className="flex justify-between items-center" style={{ fontSize: 12, marginBottom: 4 }}>
+                          <span style={{ color: 'var(--text-p)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '60%' }} title={c.name || c.courseName}>{code}</span>
+                          <select className="form-control" style={{ width: 70, padding: '3px 24px 3px 6px', fontSize: 12 }}
+                            value={overrides[code] || c.grade || 'O'}
+                            onChange={e => setOverrides(prev => ({ ...prev, [code]: e.target.value }))}>
+                            {GRADE_OPTIONS.map(g => <option key={g} value={g}>{g}</option>)}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="target-input-row">
+              <label>Target CGPA:</label>
+              <input className="form-control" style={{ width: 80, padding: '4px 8px' }} type="number" min="0" max="10" step="0.1"
+                placeholder="e.g. 9.0" value={targetCGPA} onChange={e => setTargetCGPA(e.target.value)} />
+              {neededGPA !== null && <span className="target-result">→ Need avg GPA <strong>{neededGPA}</strong></span>}
+              {targetCGPA && neededGPA === null && <span className="target-result" style={{color:'var(--red)'}}>Not achievable</span>}
             </div>
           </motion.div>
 
-          {/* RADAR CHART */}
-          <motion.div variants={item} className="card">
-            <h3 className="text-center mb-1">Category Performance</h3>
-            <div style={{ height: 250 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
-                  <PolarGrid stroke="var(--border)" />
-                  <PolarAngleAxis dataKey="subject" tick={{ fill: 'var(--text-muted)', fontSize: 12 }} />
-                  <PolarRadiusAxis angle={30} domain={[0, 10]} tick={false} />
-                  <Radar name="GPA" dataKey="A" stroke="var(--accent)" fill="var(--accent)" fillOpacity={0.4} />
-                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border)' }} />
+          {/* Category Radar */}
+          {radarData.length > 0 && (
+            <motion.div variants={item} className="card">
+              <div className="section-header"><span className="section-title">Category Performance</span></div>
+              <ResponsiveContainer width="100%" height={220}>
+                <RadarChart data={radarData} margin={{ top: 8, right: 20, bottom: 8, left: 20 }}>
+                  <PolarGrid stroke="var(--bg-border)" />
+                  <PolarAngleAxis dataKey="category" tick={{ fill: 'var(--text-p)', fontSize: 10, fontFamily: 'var(--font-data)' }} />
+                  <PolarRadiusAxis angle={90} domain={[0, 10]} tick={false} axisLine={false} />
+                  <Radar name="Avg GP" dataKey="avgGP" stroke="var(--accent)" fill="var(--accent)" fillOpacity={0.18} strokeWidth={1.5} />
+                  <Tooltip formatter={val => [`${val}/10`, 'Avg Grade Point']} contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 8, fontSize: 12, fontFamily: 'var(--font-data)' }} />
                 </RadarChart>
               </ResponsiveContainer>
-            </div>
-          </motion.div>
+            </motion.div>
+          )}
 
-          {/* DONUT CHART */}
-          <motion.div variants={item} className="card">
-            <h3 className="text-center mb-1">Grade Distribution</h3>
-            <div style={{ height: 220 }}>
-              <ResponsiveContainer width="100%" height="100%">
+          {/* Grade Donut */}
+          {donutData.length > 0 && (
+            <motion.div variants={item} className="card">
+              <div className="section-header"><span className="section-title">Grade Distribution</span></div>
+              <ResponsiveContainer width="100%" height={220}>
                 <PieChart>
-                  <Pie
-                    data={pieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={80}
-                    paddingAngle={5}
-                    dataKey="value"
-                  >
-                    {pieData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
+                  <Pie data={donutData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="count" labelLine={false}>
+                    {donutData.map((entry) => <Cell key={entry.grade} fill={GRADE_COLORS[entry.grade] || 'var(--bg-border)'} />)}
                   </Pie>
-                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border)' }} />
+                  <text x="50%" y="47%" textAnchor="middle" dominantBaseline="middle" fill="var(--text-h)" fontSize={20} fontFamily="var(--font-data)" fontWeight={500}>{donutData.reduce((s, d) => s + d.count, 0)}</text>
+                  <text x="50%" y="57%" textAnchor="middle" dominantBaseline="middle" fill="var(--text-dim)" fontSize={10} fontFamily="var(--font-data)">courses</text>
+                  <Tooltip formatter={(val, name, p) => [`${val} (${p.payload.percentage})`, p.payload.grade]} contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 8, fontSize: 12 }} />
+                  <Legend formatter={(val, e) => <span style={{ color: 'var(--text-p)', fontSize: 11 }}>{val} {e.payload.count}</span>} />
                 </PieChart>
               </ResponsiveContainer>
-            </div>
-          </motion.div>
+            </motion.div>
+          )}
 
+          {/* Type Bar Chart */}
+          {typeData.length > 0 && (
+            <motion.div variants={item} className="card">
+              <div className="section-header"><span className="section-title">By Course Type</span></div>
+              <ResponsiveContainer width="100%" height={Math.max(120, typeData.length * 36)}>
+                <BarChart data={typeData} layout="vertical" margin={{ top: 0, right: 50, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--bg-border)" horizontal={false} />
+                  <XAxis type="number" domain={[0, 10]} ticks={[0, 5, 6, 7, 8, 9, 10]} tick={{ fill: 'var(--text-dim)', fontSize: 10, fontFamily: 'var(--font-data)' }} axisLine={{ stroke: 'var(--bg-border)' }} tickLine={false} />
+                  <YAxis type="category" dataKey="type" width={110} tick={{ fill: 'var(--text-p)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(val, n, p) => [`${val}/10 (${p.payload.count} courses)`, 'Avg GP']} contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 8, fontSize: 12 }} cursor={{ fill: 'var(--bg-hover)' }} />
+                  <Bar dataKey="avgGP" radius={[0, 4, 4, 0]} maxBarSize={18}>
+                    {typeData.map((e, i) => <Cell key={i} fill={e.avgGP >= 8.5 ? 'var(--green)' : e.avgGP >= 7.5 ? 'var(--accent)' : e.avgGP >= 6.5 ? 'var(--amber)' : 'var(--red)'} />)}
+                    <LabelList dataKey="avgGP" position="right" style={{ fill: 'var(--text-p)', fontSize: 11, fontFamily: 'var(--font-data)' }} formatter={v => v?.toFixed(2)} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </motion.div>
+          )}
         </div>
       </div>
     </motion.div>

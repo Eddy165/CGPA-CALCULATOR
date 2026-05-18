@@ -1,14 +1,27 @@
 version: '3.8'
 
 services:
+  ollama:
+    image: ollama/ollama
+    container_name: licet_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    # On first run: docker exec licet_ollama ollama pull qwen2.5vl:7b
+
   backend:
-    build: 
+    build:
       context: ./backend
       dockerfile: Dockerfile
     ports:
       - "3001:3001"
+    depends_on:
+      - ollama
     environment:
       - PORT=3001
+      - OLLAMA_URL=http://ollama:11434
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
       - GOOGLE_SERVICE_ACCOUNT_PATH=./secrets/service_account.json
       - GOOGLE_STUDENT_EMAIL=${GOOGLE_STUDENT_EMAIL}
@@ -18,7 +31,7 @@ services:
       - ./backend/secrets:/usr/src/app/secrets
 
   frontend:
-    build: 
+    build:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
@@ -27,3 +40,6 @@ services:
       - VITE_API_URL=http://localhost:3001
     depends_on:
       - backend
+
+volumes:
+  ollama_data:
